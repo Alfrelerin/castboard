@@ -1,4 +1,4 @@
-const CACHE_NAME = 'castboard-v27';
+const CACHE_NAME = 'castboard-v28';
 const ASSETS = [
   './',
   './index.html',

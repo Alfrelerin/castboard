@@ -335,6 +335,10 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
+function escapeAttr(str) {
+  return escapeHtml(str).replace(/"/g, '&quot;');
+}
+
 function deadlineInfo(casting) {
   if (!casting.deadline || (casting.status !== 'pending' && casting.status !== 'recorded')) return null;
   const today = new Date();
@@ -2018,7 +2022,7 @@ function moneySummary(m) {
   const concepts = [
     { key: 'jornada', label: 'Jornada laboral', bruto: num(m.jornada) },
     { key: 'derechos', label: 'Derechos de imagen', bruto: num(m.derechos) },
-    ...(m.renewals || []).map((r, i) => ({ key: 'renov-' + i, label: `Renovación ${i + 1}`, bruto: num(r.amount) })),
+    ...(m.renewals || []).map((r, i) => ({ key: 'renov-' + i, label: `Renovación ${i + 1}${r.note ? ' (' + r.note + ')' : ''}`, bruto: num(r.amount) })),
   ].filter(x => x.bruto > 0 || cobros.some(cb => cb.concept === x.key));
   concepts.forEach(x => {
     x.neto = netOf(x.bruto, m);
@@ -2119,7 +2123,7 @@ function renderMoneyBody() {
   const conceptOptions = [
     ['jornada', 'Jornada laboral'],
     ['derechos', 'Derechos de imagen'],
-    ...m.renewals.map((r, i) => ['renov-' + i, `Renovación ${i + 1}`]),
+    ...m.renewals.map((r, i) => ['renov-' + i, `Renovación ${i + 1}${r.note ? ' (' + r.note + ')' : ''}`]),
   ];
 
   body.innerHTML = `
@@ -2142,16 +2146,24 @@ function renderMoneyBody() {
           <input type="date" class="form-input" data-field="derechosStart" value="${m.derechosStart || ''}">
         </div>
       </div>
+      <div class="form-group">
+        <label class="form-label">¿A qué corresponden estos derechos?</label>
+        <textarea class="form-textarea money-note-area" data-field="derechosNote" rows="2" placeholder="Ej: TV nacional + digital, España, spot de 20&quot;">${escapeHtml(m.derechosNote || '')}</textarea>
+      </div>
       <button type="button" class="btn btn-secondary btn-sm" data-action="activate-rights">▶️ Activar derechos hoy</button>
       <div class="money-hint" id="money-rights-end"></div>
 
       <div class="money-subtitle">Renovaciones</div>
       ${m.renewals.map((r, i) => `
-        <div class="money-row" data-renewal="${i}">
-          <input type="number" class="form-input" data-renewal-field="months" value="${r.months || ''}" placeholder="Meses" min="0" step="1" inputmode="numeric">
-          <input type="number" class="form-input" data-renewal-field="amount" value="${r.amount || ''}" placeholder="€ bruto" min="0" step="0.01" inputmode="decimal">
-          <input type="date" class="form-input" data-renewal-field="date" value="${r.date || ''}">
-          <button type="button" class="btn btn-ghost btn-icon" data-action="remove-renewal" data-index="${i}" title="Quitar">✕</button>
+        <div class="money-renewal" data-renewal="${i}">
+          <div class="money-renewal-title">Renovación ${i + 1}</div>
+          <div class="money-row">
+            <input type="number" class="form-input" data-renewal-field="months" value="${r.months || ''}" placeholder="Meses" min="0" step="1" inputmode="numeric">
+            <input type="number" class="form-input" data-renewal-field="amount" value="${r.amount || ''}" placeholder="€ bruto" min="0" step="0.01" inputmode="decimal">
+            <input type="date" class="form-input" data-renewal-field="date" value="${r.date || ''}">
+            <button type="button" class="btn btn-ghost btn-icon" data-action="remove-renewal" data-index="${i}" title="Quitar">✕</button>
+          </div>
+          <input type="text" class="form-input money-note" data-renewal-field="note" value="${escapeAttr(r.note || '')}" placeholder="¿A qué corresponde esta renovación? Ej: ampliación a Portugal, 6 meses más de TV...">
         </div>`).join('') || '<div class="money-hint">Sin renovaciones.</div>'}
       <button type="button" class="btn btn-ghost btn-sm" data-action="add-renewal">+ Añadir renovación</button>
     </div>
@@ -2170,7 +2182,7 @@ function renderMoneyBody() {
       ${m.cobros.map((cb, i) => `
         <div class="money-row" data-cobro="${i}">
           <select class="form-select" data-cobro-field="concept">
-            ${conceptOptions.map(([k, l]) => `<option value="${k}" ${cb.concept === k ? 'selected' : ''}>${l}</option>`).join('')}
+            ${conceptOptions.map(([k, l]) => `<option value="${k}" ${cb.concept === k ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
           </select>
           <input type="number" class="form-input" data-cobro-field="amount" value="${cb.amount || ''}" placeholder="€" min="0" step="0.01" inputmode="decimal">
           <input type="date" class="form-input" data-cobro-field="date" value="${cb.date || ''}">
@@ -2206,7 +2218,7 @@ function updateMoneySummary() {
   document.getElementById('money-summary').innerHTML = `
     ${moneyAmountsHtml(s)}
     ${s.concepts.length ? `<div class="money-concepts">
-      ${s.concepts.map(x => `<div><span>${x.label}</span><span>${fmtEUR(x.bruto)} → ${fmtEUR(x.neto)} · pendiente ${fmtEUR(x.pendiente)}</span></div>`).join('')}
+      ${s.concepts.map(x => `<div><span>${escapeHtml(x.label)}</span><span>${fmtEUR(x.bruto)} → ${fmtEUR(x.neto)} · pendiente ${fmtEUR(x.pendiente)}</span></div>`).join('')}
     </div>` : ''}
   `;
 }
@@ -2217,11 +2229,11 @@ function onMoneyInput(e) {
   if (!m) return;
   if (t.dataset.field) {
     const f = t.dataset.field;
-    m[f] = (f === 'derechosStart' || f === 'online') ? t.value : num(t.value);
+    m[f] = (f === 'derechosStart' || f === 'online' || f === 'derechosNote') ? t.value : num(t.value);
   } else if (t.dataset.renewalField) {
     const i = +t.closest('[data-renewal]').dataset.renewal;
     const f = t.dataset.renewalField;
-    m.renewals[i][f] = f === 'date' ? t.value : num(t.value);
+    m.renewals[i][f] = (f === 'date' || f === 'note') ? t.value : num(t.value);
   } else if (t.dataset.cobroField) {
     const i = +t.closest('[data-cobro]').dataset.cobro;
     const f = t.dataset.cobroField;
@@ -2241,7 +2253,7 @@ function onMoneyClick(e) {
     m.derechosStart = todayKey();
     renderMoneyBody();
   } else if (action === 'add-renewal') {
-    m.renewals.push({ months: 0, amount: 0, date: todayKey() });
+    m.renewals.push({ months: 0, amount: 0, date: todayKey(), note: '' });
     renderMoneyBody();
   } else if (action === 'remove-renewal') {
     const i = +btn.dataset.index;
@@ -2370,6 +2382,7 @@ function renderJobsView() {
           </div>
           ${hasMoney(c) ? `${moneyAmountsHtml(s)}<div class="job-progress"><div style="width:${pct}%"></div></div>` : '<div class="money-hint">Sin importes. Toca para añadirlos.</div>'}
           ${rl ? `<div class="job-row-sub">${escapeHtml(rl)}</div>` : ''}
+          ${c.money?.derechosNote ? `<div class="job-row-sub">📝 ${escapeHtml(c.money.derechosNote)}</div>` : ''}
         </div>`;
       }).join('') || `<div class="money-hint">${searching ? 'Ningún trabajo coincide con la búsqueda.' : 'Aún no hay trabajos aceptados.'}</div>`}
     </div>

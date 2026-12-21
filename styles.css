@@ -1429,6 +1429,29 @@ body {
   font-size: 0.82rem;
   min-width: 0;
 }
+.money-renewal {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  margin-bottom: 8px;
+}
+.money-renewal .money-row { margin-bottom: 6px; }
+.money-renewal-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+.money-note {
+  width: 100%;
+  margin: 0;
+  padding: 8px;
+  font-size: 0.82rem;
+}
+.money-note-area {
+  min-height: 56px;
+  font-size: 0.85rem;
+}
 .money-summary {
   background: var(--bg-card);
   border-radius: var(--radius-sm);
