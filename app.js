@@ -395,7 +395,7 @@ function renderSearchResults() {
   const box = document.getElementById('search-results');
   if (!box) return;
   const q = searchQuery.trim();
-  if (q.length < 2) { box.classList.remove('open'); box.innerHTML = ''; return; }
+  if (q.length < 2 || currentView === 'jobs') { box.classList.remove('open'); box.innerHTML = ''; return; }
   const results = castings.filter(c => matchesSearch(c, q))
     .sort((a, b) => (castingMainDate(b).date || '').localeCompare(castingMainDate(a).date || ''));
   const shown = results.slice(0, 10);
@@ -1241,14 +1241,21 @@ function parseEmailBody(subject, body, from, emailDate) {
     .trim();
   result.project = projectName || subject;
 
-  if (/callback|segunda prueba|segunda fase|te hemos seleccionado para.*prueba|recall|called back|second round/i.test(text)) {
+  // "Casting seleccionado", "seleccionada para el self-tape", "citada a la prueba"... = convocatoria, no trabajo
+  const isCastingInvite = /(seleccionad|confirmad|citad|convocad)[ao]s?\b[^.\n]{0,40}(casting|prueba|self.?tape|audici[oó]n|cita\b)|(casting|prueba|self.?tape|audici[oó]n)[^.\n]{0,25}(seleccionad|confirmad)[ao]s?\b/i.test(text);
+  const isRejection = /no ha sido posible|lamentablemente|no (has|ha|hab[eé]is|han) sido (seleccionad|elegid|escogid)|descartad[ao]|unfortunately|not been selected|went another direction|decided to go with/i.test(text);
+  const isBooking = /(has|ha|hab[eé]is|han) sido (seleccionad|elegid|escogid)[ao]s? (para|como) (el |la )?(papel|personaje|proyecto|rodaje|spot|anuncio|campa)|enhorabuena[^.\n]{0,60}papel|felicidades[^.\n]{0,60}papel|el papel es tuyo|rodaje confirmad[ao]|confirmad[ao] (para el )?rodaje|you('ve| have) been (cast|booked)|you got the (part|role)|booking confirm/i.test(text);
+
+  if (/callback|segunda prueba|segunda fase|recall|called back|second round/i.test(text)) {
     result.detectedStatus = 'callback';
+  } else if (isRejection) {
+    result.detectedStatus = 'rejected';
+  } else if (isCastingInvite) {
+    result.detectedStatus = 'pending';
   } else if (/opcionad[ao]|en opci[oó]n|shortlist|preseleccionad|on hold|penciled|avail check/i.test(text)) {
     result.detectedStatus = 'optioned';
-  } else if (/confirmad[ao]|seleccionad[ao]|enhorabuena.*papel|felicidades.*papel|has sido elegid|you('ve| have) been (selected|cast|booked)|congratulations|you got the (part|role)/i.test(text)) {
+  } else if (isBooking) {
     result.detectedStatus = 'booked';
-  } else if (/no ha sido posible|lamentablemente|no.*seleccionad|descartad|no.*elegid|unfortunately|not been selected|went another direction|decided to go with/i.test(text)) {
-    result.detectedStatus = 'rejected';
   }
 
   const charMatch = body.match(/personaje[:\s]+["']?([^"'\n,]{2,40})["']?/i)
@@ -1704,6 +1711,86 @@ async function logout() {
   await auth.signOut();
 }
 
+// ---- Recordar dónde estaba: pestaña, filtros, scroll y formulario a medias ----
+// Sobrevive a recargas (actualizaciones de la app) y a que el navegador descarte la pestaña.
+
+const UI_STATE_KEY = 'castboard_ui_state';
+const UI_MODAL_MAX_AGE = 6 * 60 * 60 * 1000; // un formulario a medias se recupera durante 6 h
+const FORM_FIELDS = ['f-project', 'f-character', 'f-role', 'f-status', 'f-date', 'f-deadline', 'f-deadline-time',
+  'f-date-end', 'f-location', 'f-director', 'f-company', 'f-type', 'f-notes'];
+let uiStateRestored = false;
+let uiSaveTimer = null;
+
+function saveUIState() {
+  if (!uiStateRestored) return; // no pisar lo guardado antes de haberlo recuperado
+  const state = {
+    view: currentView,
+    filter: currentFilter,
+    search: searchQuery,
+    cal: localDateKey(calendarDate).slice(0, 7),
+    scroll: window.scrollY,
+    modal: null,
+    savedAt: Date.now(),
+  };
+  const open = document.querySelector('.modal.active');
+  if (open?.id === 'modal-form') {
+    const draft = {};
+    FORM_FIELDS.forEach(id => { const el = document.getElementById(id); if (el) draft[id] = el.value; });
+    state.modal = { type: 'form', id: editingId, draft };
+  } else if (open?.id === 'modal-detail' && currentDetailCasting) {
+    state.modal = { type: 'detail', id: currentDetailCasting.id };
+  } else if (open?.id === 'modal-money' && moneyCasting) {
+    state.modal = { type: 'money', id: moneyCasting.id, draft: moneyDraft, fromBooking: moneyFromBooking };
+  }
+  try { localStorage.setItem(UI_STATE_KEY, JSON.stringify(state)); } catch (e) {}
+}
+
+function saveUIStateSoon() {
+  clearTimeout(uiSaveTimer);
+  uiSaveTimer = setTimeout(saveUIState, 300);
+}
+
+function restoreUIState() {
+  if (uiStateRestored) return;
+  uiStateRestored = true;
+  let state = null;
+  try { state = JSON.parse(localStorage.getItem(UI_STATE_KEY) || 'null'); } catch (e) {}
+  if (!state) return;
+
+  if (state.view && document.getElementById(`view-${state.view}`)) {
+    currentView = state.view;
+    document.querySelectorAll('.view-tab').forEach(t => t.classList.toggle('active', t.dataset.view === currentView));
+    document.querySelectorAll('.view-content').forEach(v => v.style.display = 'none');
+    document.getElementById(`view-${currentView}`).style.display = '';
+  }
+  if (state.filter) currentFilter = state.filter;
+  if (state.search) {
+    searchQuery = state.search;
+    document.getElementById('search-input').value = state.search;
+  }
+  if (state.cal) {
+    const [y, m] = state.cal.split('-').map(Number);
+    if (y && m) calendarDate = new Date(y, m - 1, 1);
+  }
+  renderAll();
+  if (state.scroll) setTimeout(() => window.scrollTo(0, state.scroll), 50);
+
+  const m = (Date.now() - (state.savedAt || 0) < UI_MODAL_MAX_AGE) ? state.modal : null;
+  if (!m) return;
+  const c = m.id ? castings.find(x => x.id === m.id) : null;
+  if (m.type === 'form') {
+    if (m.id && !c) return;
+    openForm(c, null);
+    Object.entries(m.draft || {}).forEach(([id, v]) => { const el = document.getElementById(id); if (el) el.value = v; });
+    updateDeadlineVisibility();
+  } else if (m.type === 'detail' && c) {
+    openDetail(c);
+  } else if (m.type === 'money' && c) {
+    openMoneyModal(c, !!m.fromBooking);
+    if (m.draft) { moneyDraft = m.draft; renderMoneyBody(); }
+  }
+}
+
 // ---- Modals ----
 
 function openModal(id) {
@@ -1711,12 +1798,15 @@ function openModal(id) {
   document.getElementById('modal-overlay').classList.add('active');
   document.getElementById(id).classList.add('active');
   document.body.style.overflow = 'hidden';
+  saveUIState();
 }
 
 function closeAllModals() {
   document.getElementById('modal-overlay').classList.remove('active');
   document.querySelectorAll('.modal').forEach(m => m.classList.remove('active'));
   document.body.style.overflow = '';
+  saveUIState();
+  setTimeout(reloadForUpdateIfIdle, 400);
 }
 
 // ---- Export / Import ----
@@ -2197,20 +2287,22 @@ async function saveMoney() {
 
 function renderJobsView() {
   const el = document.getElementById('view-jobs');
-  const jobs = castings.filter(isJob);
+  const allJobs = castings.filter(isJob);
+  const searching = !!searchQuery.trim();
+  const jobs = applySearch(allJobs);
   const totals = jobs.reduce((acc, c) => {
     const s = moneySummary(c.money);
     acc.bruto += s.bruto; acc.neto += s.neto; acc.cobrado += s.cobrado; acc.pendiente += s.pendiente;
     return acc;
   }, { bruto: 0, neto: 0, cobrado: 0, pendiente: 0 });
-  const online = castings.filter(isOnline);
+  const online = applySearch(castings.filter(isOnline));
   const pendingRights = jobs.filter(c => rightsState(c.money) === 'pending');
-  const addable = jobs.filter(c => !isOnline(c));
+  const addable = allJobs.filter(c => !isOnline(c));
   const sorted = [...jobs].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
   el.innerHTML = `
     <div class="stats-section">
-      <h3 class="stats-section-title">💰 Dinero</h3>
+      <h3 class="stats-section-title">💰 Dinero${searching ? ' <span class="money-hint" style="font-weight:500;">(solo lo que coincide con la búsqueda)</span>' : ''}</h3>
       <div class="stats-overview">
         <div class="stats-overview-item">
           <span class="stats-overview-number money-number">${fmtEUR(totals.bruto)}</span>
@@ -2279,7 +2371,7 @@ function renderJobsView() {
           ${hasMoney(c) ? `${moneyAmountsHtml(s)}<div class="job-progress"><div style="width:${pct}%"></div></div>` : '<div class="money-hint">Sin importes. Toca para añadirlos.</div>'}
           ${rl ? `<div class="job-row-sub">${escapeHtml(rl)}</div>` : ''}
         </div>`;
-      }).join('') || '<div class="money-hint">Aún no hay trabajos aceptados.</div>'}
+      }).join('') || `<div class="money-hint">${searching ? 'Ningún trabajo coincide con la búsqueda.' : 'Aún no hay trabajos aceptados.'}</div>`}
     </div>
   `;
 
@@ -2364,13 +2456,12 @@ function renderAll() {
   // Hide search/filters on stats view (they don't apply)
   const searchEl = document.querySelector('.search-container');
   const filterEl = document.getElementById('filter-bar');
-  if (currentView === 'stats' || currentView === 'jobs') {
-    if (searchEl) searchEl.style.display = 'none';
-    if (filterEl) filterEl.style.display = 'none';
-  } else {
-    if (searchEl) searchEl.style.display = '';
-    if (filterEl) filterEl.style.display = '';
-  }
+  if (searchEl) searchEl.style.display = currentView === 'stats' ? 'none' : '';
+  if (filterEl) filterEl.style.display = (currentView === 'stats' || currentView === 'jobs') ? 'none' : '';
+  const searchInputEl = document.getElementById('search-input');
+  if (searchInputEl) searchInputEl.placeholder = currentView === 'jobs'
+    ? 'Buscar trabajo: proyecto, productora, personaje...'
+    : 'Buscar: ¿dónde estaba ese casting? (también archivados)';
 
   if (currentView === 'calendar') {
     renderCalendar();
@@ -2381,6 +2472,7 @@ function renderAll() {
   } else {
     renderKanban();
   }
+  saveUIStateSoon();
 }
 
 // ---- Event Listeners ----
@@ -2433,6 +2525,15 @@ function setupEvents() {
   moneyBody.addEventListener('input', onMoneyInput);
   moneyBody.addEventListener('change', onMoneyInput);
   moneyBody.addEventListener('click', onMoneyClick);
+  moneyBody.addEventListener('input', saveUIStateSoon);
+  moneyBody.addEventListener('change', saveUIStateSoon);
+  const castingForm = document.getElementById('casting-form');
+  castingForm.addEventListener('input', saveUIStateSoon);
+  castingForm.addEventListener('change', saveUIStateSoon);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { saveUIState(); reloadForUpdateIfIdle(); }
+  });
+  window.addEventListener('pagehide', saveUIState);
   document.getElementById('btn-delete').addEventListener('click', deleteCasting);
   document.getElementById('btn-cancel').addEventListener('click', closeAllModals);
 
@@ -2476,16 +2577,30 @@ function setupEvents() {
 
 // ---- Service Worker ----
 
+let swReloadPending = false;
+
+// Aplica la versión nueva solo cuando no hay nada abierto ni se está escribiendo
+function reloadForUpdateIfIdle() {
+  if (!swReloadPending) return;
+  const active = document.activeElement;
+  const typing = active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+  if (document.querySelector('.modal.active') || typing) return;
+  saveUIState();
+  window.location.reload();
+}
+
 function registerSW() {
   if ('serviceWorker' in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('./sw.js').then(reg => {
       // Check for updates every 60s
       setInterval(() => reg.update(), 60000);
       reg.addEventListener('updatefound', () => {
         const newSW = reg.installing;
         newSW.addEventListener('statechange', () => {
-          if (newSW.state === 'activated') {
-            window.location.reload();
+          if (newSW.state === 'activated' && hadController) {
+            swReloadPending = true;
+            reloadForUpdateIfIdle();
           }
         });
       });
@@ -2568,6 +2683,7 @@ function onUserSignedIn(user) {
       if (c.status === 'casting') c.status = 'pending';
     });
     renderAll();
+    if (!uiStateRestored) restoreUIState();
     if (!autoArchiveDone) setTimeout(autoArchiveStale, 3000);
   });
 
