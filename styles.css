@@ -1677,3 +1677,99 @@ body {
   .header, .modal-overlay, .modal, .toast-container, .btn { display: none !important; }
   body { background: white; color: black; }
 }
+
+/* ---- Año a año ---- */
+.year-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.year-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+.year-picker .form-select { width: auto; padding: 6px 32px 6px 10px; }
+.year-table-wrap { overflow-x: auto; }
+.year-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.year-table th {
+  text-align: right;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-weight: 700;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.year-table td { padding: 8px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.year-table td:first-child, .year-table th:first-child { text-align: left; color: var(--text-secondary); white-space: normal; }
+.year-table tr:last-child td { border-bottom: none; }
+.year-delta { font-weight: 700; font-size: 0.8rem; }
+.year-delta.up { color: #059669; }
+.year-delta.down { color: #dc2626; }
+.year-delta.flat { color: var(--text-muted); }
+.year-manual { color: var(--text-muted); font-size: 0.75rem; }
+.year-legend { font-weight: 700; padding: 1px 8px; border-radius: 6px; font-size: 0.75rem; }
+.year-legend.a { background: var(--accent); color: white; }
+.year-legend.b { background: var(--bg-hover); color: var(--text-secondary); }
+.year-months { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; height: 130px; align-items: end; }
+.year-month { display: flex; flex-direction: column; align-items: center; height: 100%; }
+.year-month-bars { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; }
+.year-bar { width: 40%; min-height: 2px; border-radius: 3px 3px 0 0; }
+.year-bar.a { background: var(--accent); }
+.year-bar.b { background: var(--bg-hover); border: 1px solid var(--border); }
+.year-row-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.year-add { display: flex; gap: 8px; align-items: center; }
+.year-add .form-input { flex: 1; margin: 0; }
+
+/* ---- Ideas (tablero tipo Trello) ---- */
+.ideas-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.ideas-column .kanban-column-header { gap: 8px; }
+.idea-cards { display: flex; flex-direction: column; gap: 8px; min-height: 140px; }
+.idea-card { cursor: grab; }
+.idea-card:active { cursor: grabbing; }
+.idea-card-notes {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+.idea-card-move { display: flex; justify-content: space-between; gap: 6px; margin-top: 6px; }
+.idea-move-btn {
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.idea-move-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.idea-empty { font-size: 0.8rem; color: var(--text-muted); text-align: center; padding: 24px 0; }
+.idea-add { display: flex; gap: 6px; margin-top: 8px; }
+.idea-add .form-input { flex: 1; margin: 0; padding: 8px 10px; font-size: 0.85rem; }
+
+@media (max-width: 768px) {
+  .ideas-board { grid-template-columns: 1fr; }
+  .view-tabs { overflow-x: auto; max-width: 100%; }
+}
+@media (max-width: 480px) {
+  .year-table { font-size: 0.78rem; }
+  .year-table td, .year-table th { padding: 6px 4px; }
+}

@@ -51,6 +51,7 @@
         <button class="view-tab" data-view="kanban">Tablero</button>
         <button class="view-tab" data-view="jobs">Trabajos</button>
         <button class="view-tab" data-view="stats">Stats</button>
+        <button class="view-tab" data-view="ideas">Ideas</button>
       </div>
       <div class="header-actions">
         <img id="user-avatar" class="user-avatar" src="" alt="" style="display:none;width:28px;height:28px;border-radius:50%;cursor:pointer;" title="Cuenta">
@@ -92,6 +93,9 @@
 
     <!-- Stats View -->
     <div id="view-stats" class="view-content" style="display:none"></div>
+
+    <!-- Ideas View -->
+    <div id="view-ideas" class="view-content" style="display:none"></div>
   </main>
 
   <!-- Modal Overlay -->
@@ -240,6 +244,50 @@
     <div class="modal-footer">
       <button class="btn btn-secondary" id="btn-money-cancel">Cancelar</button>
       <button class="btn btn-primary" id="btn-money-save">Guardar</button>
+    </div>
+  </div>
+
+  <!-- Idea Modal -->
+  <div class="modal" id="modal-idea">
+    <div class="modal-header">
+      <h2 class="modal-title" id="idea-modal-title">Nueva idea</h2>
+      <button class="btn btn-ghost btn-icon" id="modal-idea-close">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label class="form-label">Idea *</label>
+        <input type="text" class="form-input" id="i-title" maxlength="200" placeholder="Ej: Reel de monólogos en 3 acentos">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Notas</label>
+        <textarea class="form-textarea" id="i-notes" placeholder="Guion, localización, ropa, referencias, links..."></textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Columna</label>
+        <select class="form-select" id="i-col"></select>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-danger" id="btn-idea-delete" style="margin-right:auto;display:none">Eliminar</button>
+      <button class="btn btn-secondary" id="btn-idea-cancel">Cancelar</button>
+      <button class="btn btn-primary" id="btn-idea-save">Guardar</button>
+    </div>
+  </div>
+
+  <!-- Years History Modal -->
+  <div class="modal" id="modal-years">
+    <div class="modal-header">
+      <h2 class="modal-title">Datos de años anteriores</h2>
+      <button class="btn btn-ghost btn-icon" id="modal-years-close">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body" id="years-body"></div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" id="btn-years-cancel">Cancelar</button>
+      <button class="btn btn-primary" id="btn-years-save">Guardar</button>
     </div>
   </div>
 

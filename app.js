@@ -1708,6 +1708,9 @@ async function logout() {
   stopAutoSync();
   clearSavedGmailToken();
   store.stopListening();
+  stopExtras();
+  ideas = [];
+  yearHistory = {};
   gmailToken = null;
   gmailConnected = false;
   castings = [];
@@ -1745,6 +1748,12 @@ function saveUIState() {
     state.modal = { type: 'detail', id: currentDetailCasting.id };
   } else if (open?.id === 'modal-money' && moneyCasting) {
     state.modal = { type: 'money', id: moneyCasting.id, draft: moneyDraft, fromBooking: moneyFromBooking };
+  } else if (open?.id === 'modal-idea') {
+    state.modal = { type: 'idea', id: editingIdeaId, draft: {
+      title: document.getElementById('i-title').value,
+      notes: document.getElementById('i-notes').value,
+      col: document.getElementById('i-col').value,
+    } };
   }
   try { localStorage.setItem(UI_STATE_KEY, JSON.stringify(state)); } catch (e) {}
 }
@@ -1789,6 +1798,13 @@ function restoreUIState() {
     updateDeadlineVisibility();
   } else if (m.type === 'detail' && c) {
     openDetail(c);
+  } else if (m.type === 'idea' && m.draft) {
+    // Las ideas pueden no haber llegado aún: se recupera el borrador tal cual
+    openIdeaModal(m.id ? (ideas.find(i => i.id === m.id) || { id: m.id, title: '', col: m.draft.col }) : null, m.draft.col);
+    editingIdeaId = m.id || null;
+    document.getElementById('i-title').value = m.draft.title || '';
+    document.getElementById('i-notes').value = m.draft.notes || '';
+    document.getElementById('i-col').value = m.draft.col || 'idea';
   } else if (m.type === 'money' && c) {
     openMoneyModal(c, !!m.fromBooking);
     if (m.draft) { moneyDraft = m.draft; renderMoneyBody(); }
@@ -1913,6 +1929,8 @@ function renderStatsView() {
       ` : ''}
     </div>
 
+    ${yearComparisonHtml()}
+
     <div class="stats-section">
       <h3 class="stats-section-title">Ultimos 6 meses</h3>
       <div class="stats-chart">
@@ -1945,6 +1963,7 @@ function renderStatsView() {
       </div>
     ` : ''}
   `;
+  bindYearComparison(el);
 }
 
 // ---- Theme Picker (in Settings) ----
@@ -2460,6 +2479,434 @@ async function autoArchiveStale() {
   }
 }
 
+// ---- Año a año (comparar con años anteriores) ----
+// Los años sin castings en la app (p. ej. 2024 y 2025) se pueden rellenar a mano.
+// Cada dato manual sustituye al calculado; lo que se deja en blanco se calcula con la app.
+
+let yearHistory = {};      // { '2024': { castings, respuestas, aceptados, bruto }, ... }
+let yearCompare = null;    // { a: 2026, b: 2025 }
+const YEAR_FIELDS = [
+  { key: 'castings', label: 'Castings' },
+  { key: 'respuestas', label: 'Callbacks y opciones' },
+  { key: 'aceptados', label: 'Trabajos aceptados' },
+  { key: 'bruto', label: 'Ingresos brutos', money: true },
+];
+
+function castingYear(c) {
+  if (c.date) return c.date.slice(0, 4);
+  if (c.deadline) return c.deadline.slice(0, 4);
+  return c.createdAt ? String(new Date(c.createdAt).getFullYear()) : '';
+}
+
+function yearStatsFromApp(y) {
+  const list = castings.filter(c => castingYear(c) === String(y));
+  return {
+    castings: list.length,
+    respuestas: list.filter(c => ['callback', 'optioned', 'booked'].includes(c.status)).length,
+    aceptados: list.filter(c => c.status === 'booked').length,
+    bruto: list.filter(isJob).reduce((s, c) => s + moneySummary(c.money).bruto, 0),
+  };
+}
+
+function hasManualValue(v) {
+  return v !== undefined && v !== null && v !== '';
+}
+
+function yearStats(y) {
+  const app = yearStatsFromApp(y);
+  const manual = yearHistory[String(y)] || {};
+  const out = { manualFields: [] };
+  YEAR_FIELDS.forEach(f => {
+    if (hasManualValue(manual[f.key])) { out[f.key] = num(manual[f.key]); out.manualFields.push(f.key); }
+    else out[f.key] = app[f.key];
+  });
+  out.tasa = out.castings > 0 ? (out.aceptados / out.castings) * 100 : 0;
+  out.empty = YEAR_FIELDS.every(f => !out[f.key]);
+  return out;
+}
+
+function availableYears() {
+  const current = new Date().getFullYear();
+  const set = new Set([current, current - 1, current - 2]);
+  castings.forEach(c => { const y = +castingYear(c); if (y) set.add(y); });
+  Object.keys(yearHistory).forEach(y => set.add(+y));
+  return [...set].filter(Boolean).sort((a, b) => a - b);
+}
+
+function deltaHtml(a, b, { points = false } = {}) {
+  if (points) {
+    const d = a - b;
+    if (Math.abs(d) < 0.05) return '<span class="year-delta flat">=</span>';
+    return `<span class="year-delta ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲ +' : '▼ −'}${Math.abs(d).toFixed(1).replace('.', ',')} pts</span>`;
+  }
+  if (!b) return a ? '<span class="year-delta up">Nuevo</span>' : '<span class="year-delta flat">—</span>';
+  const pct = ((a - b) / b) * 100;
+  if (Math.abs(pct) < 0.5) return '<span class="year-delta flat">=</span>';
+  return `<span class="year-delta ${pct > 0 ? 'up' : 'down'}">${pct > 0 ? '▲ +' : '▼ −'}${Math.abs(Math.round(pct))}%</span>`;
+}
+
+function monthCountsFromApp(y) {
+  const counts = Array(12).fill(0);
+  castings.forEach(c => {
+    const d = c.date || c.deadline || (c.createdAt ? localDateKey(new Date(c.createdAt)) : '');
+    if (d.slice(0, 4) === String(y)) counts[+d.slice(5, 7) - 1]++;
+  });
+  return counts;
+}
+
+function yearComparisonHtml() {
+  const years = availableYears();
+  const current = new Date().getFullYear();
+  if (!yearCompare || !years.includes(yearCompare.a) || !years.includes(yearCompare.b)) {
+    yearCompare = { a: current, b: current - 1 };
+  }
+  const { a, b } = yearCompare;
+  const A = yearStats(a), B = yearStats(b);
+  const fmt = (f, v) => f.money ? fmtEUR(v) : v;
+  const mark = (st, key) => st.manualFields.includes(key) ? ' <span class="year-manual" title="Dato apuntado a mano">✎</span>' : '';
+  const opts = sel => years.map(y => `<option value="${y}" ${y === sel ? 'selected' : ''}>${y}</option>`).join('');
+
+  const maxYear = Math.max(1, ...years.map(y => yearStats(y).castings));
+  const monthsA = monthCountsFromApp(a), monthsB = monthCountsFromApp(b);
+  const hasMonthly = monthsA.some(Boolean) || monthsB.some(Boolean);
+  const maxMonth = Math.max(1, ...monthsA, ...monthsB);
+  const monthNames = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+
+  const emptyYears = [a, b].filter(y => yearStats(y).empty);
+  return `
+    <div class="stats-section">
+      <div class="year-head">
+        <h3 class="stats-section-title" style="margin:0;">📈 Año a año</h3>
+        <button class="btn btn-ghost btn-sm" id="btn-edit-years">✏️ Datos de años anteriores</button>
+      </div>
+      <div class="year-picker">
+        <select class="form-select" id="year-a">${opts(a)}</select>
+        <span>comparado con</span>
+        <select class="form-select" id="year-b">${opts(b)}</select>
+      </div>
+      ${emptyYears.length ? `<div class="money-hint" style="margin-bottom:10px;">No hay datos de ${emptyYears.join(' ni de ')}. Pulsa «✏️ Datos de años anteriores» para apuntarlos.</div>` : ''}
+      <div class="year-table-wrap">
+        <table class="year-table">
+          <thead><tr><th></th><th>${b}</th><th>${a}</th><th>Cambio</th></tr></thead>
+          <tbody>
+            ${YEAR_FIELDS.map(f => `
+              <tr>
+                <td>${f.label}</td>
+                <td>${fmt(f, B[f.key])}${mark(B, f.key)}</td>
+                <td><strong>${fmt(f, A[f.key])}</strong>${mark(A, f.key)}</td>
+                <td>${deltaHtml(A[f.key], B[f.key])}</td>
+              </tr>`).join('')}
+            <tr>
+              <td>Tasa de aceptación</td>
+              <td>${B.tasa.toFixed(1).replace('.', ',')}%</td>
+              <td><strong>${A.tasa.toFixed(1).replace('.', ',')}%</strong></td>
+              <td>${deltaHtml(A.tasa, B.tasa, { points: true })}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="money-subtitle" style="margin-top:18px;">Castings por año</div>
+      <div class="stats-chart">
+        ${years.map(y => { const st = yearStats(y); return `
+          <div class="stats-bar-col">
+            <div class="stats-bar-value">${st.castings}</div>
+            <div class="stats-bar-track">
+              <div class="stats-bar-fill" style="height:${(st.castings / maxYear) * 100}%;${y === a ? '' : 'opacity:0.45;'}"></div>
+            </div>
+            <div class="stats-bar-label">${y}</div>
+          </div>`; }).join('')}
+      </div>
+
+      ${hasMonthly ? `
+        <div class="money-subtitle" style="margin-top:18px;">Castings por mes: <span class="year-legend a">${a}</span> <span class="year-legend b">${b}</span></div>
+        <div class="year-months">
+          ${monthNames.map((m, i) => `
+            <div class="year-month" title="${a}: ${monthsA[i]} · ${b}: ${monthsB[i]}">
+              <div class="year-month-bars">
+                <div class="year-bar b" style="height:${(monthsB[i] / maxMonth) * 100}%"></div>
+                <div class="year-bar a" style="height:${(monthsA[i] / maxMonth) * 100}%"></div>
+              </div>
+              <div class="stats-bar-label">${m}</div>
+            </div>`).join('')}
+        </div>
+        ${[a, b].some(y => yearStats(y).manualFields.includes('castings')) ? '<div class="money-hint">El gráfico por mes solo usa los castings guardados en la app.</div>' : ''}
+      ` : ''}
+    </div>`;
+}
+
+function bindYearComparison(el) {
+  el.querySelector('#year-a')?.addEventListener('change', e => { yearCompare.a = +e.target.value; renderStatsView(); });
+  el.querySelector('#year-b')?.addEventListener('change', e => { yearCompare.b = +e.target.value; renderStatsView(); });
+  el.querySelector('#btn-edit-years')?.addEventListener('click', openYearsModal);
+}
+
+let yearsDraft = null;
+
+function openYearsModal() {
+  yearsDraft = JSON.parse(JSON.stringify(yearHistory || {}));
+  const current = new Date().getFullYear();
+  [current - 2, current - 1].forEach(y => { if (!yearsDraft[y]) yearsDraft[y] = {}; });
+  renderYearsBody();
+  openModal('modal-years');
+}
+
+function renderYearsBody() {
+  const body = document.getElementById('years-body');
+  const years = Object.keys(yearsDraft).map(Number).sort((x, y) => y - x);
+  body.innerHTML = `
+    <p class="money-hint" style="margin-bottom:14px;">Apunta los totales de cada año. Lo que dejes en blanco se calcula con los castings guardados en la app (el número gris es lo que hay ahora).</p>
+    ${years.map(y => { const app = yearStatsFromApp(y); const d = yearsDraft[y] || {}; return `
+      <div class="money-renewal" data-year="${y}">
+        <div class="year-row-head">
+          <div class="money-renewal-title" style="margin:0;font-size:0.9rem;">${y}</div>
+          <button type="button" class="btn btn-ghost btn-sm" data-remove-year="${y}">Borrar</button>
+        </div>
+        <div class="form-row">
+          ${YEAR_FIELDS.map(f => `
+            <div class="form-group">
+              <label class="form-label">${f.label}${f.money ? ' (€)' : ''}</label>
+              <input type="number" class="form-input" data-year-field="${f.key}" min="0" step="${f.money ? '0.01' : '1'}" inputmode="decimal"
+                value="${hasManualValue(d[f.key]) ? d[f.key] : ''}" placeholder="${f.money ? Math.round(app[f.key]) : app[f.key]}">
+            </div>`).join('')}
+        </div>
+      </div>`; }).join('')}
+    <div class="year-add">
+      <input type="number" class="form-input" id="year-add-input" placeholder="Otro año, ej: 2023" min="1990" max="${new Date().getFullYear()}">
+      <button type="button" class="btn btn-secondary btn-sm" id="year-add-btn">+ Añadir año</button>
+    </div>`;
+
+  body.querySelectorAll('[data-year-field]').forEach(inp => inp.addEventListener('input', () => {
+    const y = inp.closest('[data-year]').dataset.year;
+    yearsDraft[y] = yearsDraft[y] || {};
+    yearsDraft[y][inp.dataset.yearField] = inp.value === '' ? '' : num(inp.value);
+  }));
+  body.querySelectorAll('[data-remove-year]').forEach(btn => btn.addEventListener('click', () => {
+    delete yearsDraft[btn.dataset.removeYear];
+    renderYearsBody();
+  }));
+  body.querySelector('#year-add-btn').addEventListener('click', () => {
+    const y = +body.querySelector('#year-add-input').value;
+    if (!y || y < 1990 || y > new Date().getFullYear()) { toast('Escribe un año válido', 'error'); return; }
+    if (!yearsDraft[y]) yearsDraft[y] = {};
+    renderYearsBody();
+  });
+}
+
+async function saveYears() {
+  // Keep only years with at least one value
+  const clean = {};
+  Object.entries(yearsDraft || {}).forEach(([y, d]) => {
+    const vals = {};
+    YEAR_FIELDS.forEach(f => { if (hasManualValue(d[f.key])) vals[f.key] = num(d[f.key]); });
+    if (Object.keys(vals).length) clean[y] = vals;
+  });
+  try {
+    await yearsDocRef().set({ years: clean, updatedAt: Date.now() });
+    yearHistory = clean;
+    closeAllModals();
+    toast('Datos guardados', 'success');
+    if (currentView === 'stats') renderStatsView();
+  } catch (e) {
+    console.error('saveYears', e);
+    toast('No se pudieron guardar los datos: ' + e.message, 'error');
+  }
+}
+
+// ---- Ideas de contenido (tablero tipo Trello) ----
+
+const IDEA_COLUMNS = [
+  { key: 'idea', label: 'Idea', icon: '💡' },
+  { key: 'proceso', label: 'En proceso', icon: '🎬' },
+  { key: 'hecho', label: 'Hecho', icon: '✅' },
+];
+let ideas = [];
+let editingIdeaId = null;
+let ideasUnsub = null;
+let yearsUnsub = null;
+let ideaAddFocusCol = null;
+let ideasLoaded = false; // nunca guardar antes de haber leído las ideas de la nube
+
+function ideasDocRef() { return userSettingsRef().doc('content_ideas'); }
+function yearsDocRef() { return userSettingsRef().doc('year_history'); }
+
+function listenExtras() {
+  stopExtras();
+  ideasUnsub = ideasDocRef().onSnapshot(doc => {
+    ideas = (doc.exists && doc.data().items) || [];
+    ideasLoaded = true;
+    if (currentView === 'ideas') renderIdeasView();
+  }, err => console.warn('ideas listener', err));
+  yearsUnsub = yearsDocRef().onSnapshot(doc => {
+    yearHistory = (doc.exists && doc.data().years) || {};
+    if (currentView === 'stats') renderStatsView();
+  }, err => console.warn('years listener', err));
+}
+
+function stopExtras() {
+  if (ideasUnsub) ideasUnsub();
+  if (yearsUnsub) yearsUnsub();
+  ideasUnsub = yearsUnsub = null;
+  ideasLoaded = false;
+}
+
+async function saveIdeas() {
+  if (!ideasLoaded) { toast('Cargando ideas, inténtalo en un momento', 'error'); return; }
+  try {
+    await ideasDocRef().set({ items: ideas, updatedAt: Date.now() });
+  } catch (e) {
+    console.error('saveIdeas', e);
+    toast('No se pudo guardar: ' + e.message, 'error');
+  }
+}
+
+function renderIdeasView() {
+  const el = document.getElementById('view-ideas');
+  if (!el) return;
+  if (!ideasLoaded) { el.innerHTML = '<div class="empty-state" style="padding:40px;">Cargando ideas...</div>'; return; }
+  el.innerHTML = `
+    <div class="ideas-board">
+      ${IDEA_COLUMNS.map((col, ci) => {
+        const items = ideas.filter(i => (i.col || 'idea') === col.key);
+        return `
+        <div class="ideas-column">
+          <div class="kanban-column-header">
+            <span>${col.icon}</span>
+            <span class="kanban-column-title">${col.label}</span>
+            <span class="kanban-column-count">${items.length}</span>
+          </div>
+          <div class="kanban-cards idea-cards" data-col="${col.key}">
+            ${items.map(i => `
+              <div class="kanban-card idea-card" draggable="true" data-idea="${i.id}">
+                <div class="kanban-card-title">${escapeHtml(i.title)}</div>
+                ${i.notes ? `<div class="idea-card-notes">${escapeHtml(i.notes)}</div>` : ''}
+                <div class="idea-card-move">
+                  ${ci > 0 ? `<button type="button" class="idea-move-btn" data-move="-1" title="Mover a ${IDEA_COLUMNS[ci - 1].label}">◀ ${IDEA_COLUMNS[ci - 1].label}</button>` : '<span></span>'}
+                  ${ci < IDEA_COLUMNS.length - 1 ? `<button type="button" class="idea-move-btn" data-move="1" title="Mover a ${IDEA_COLUMNS[ci + 1].label}">${IDEA_COLUMNS[ci + 1].label} ▶</button>` : ''}
+                </div>
+              </div>`).join('') || '<div class="idea-empty">Arrastra aquí una idea</div>'}
+          </div>
+          <form class="idea-add" data-col="${col.key}">
+            <input type="text" class="form-input" placeholder="+ Añadir en ${col.label.toLowerCase()}..." maxlength="200">
+            <button type="submit" class="btn btn-primary btn-sm">Añadir</button>
+          </form>
+        </div>`;
+      }).join('')}
+    </div>`;
+
+  // Quick add
+  el.querySelectorAll('.idea-add').forEach(form => form.addEventListener('submit', e => {
+    e.preventDefault();
+    const input = form.querySelector('input');
+    const title = input.value.trim();
+    if (!title) return;
+    ideas.push({ id: genId(), title, notes: '', col: form.dataset.col, createdAt: Date.now() });
+    ideaAddFocusCol = form.dataset.col;
+    renderIdeasView();
+    saveIdeas();
+  }));
+  if (ideaAddFocusCol) {
+    el.querySelector(`.idea-add[data-col="${ideaAddFocusCol}"] input`)?.focus();
+    ideaAddFocusCol = null;
+  }
+
+  // Open / move buttons
+  el.querySelectorAll('.idea-card').forEach(card => {
+    card.addEventListener('click', e => {
+      const idea = ideas.find(i => i.id === card.dataset.idea);
+      if (!idea) return;
+      const moveBtn = e.target.closest('[data-move]');
+      if (moveBtn) {
+        e.stopPropagation();
+        const ci = IDEA_COLUMNS.findIndex(c => c.key === (idea.col || 'idea'));
+        const target = IDEA_COLUMNS[ci + Number(moveBtn.dataset.move)];
+        if (target) moveIdea(idea.id, target.key, null);
+        return;
+      }
+      openIdeaModal(idea);
+    });
+    card.addEventListener('dragstart', e => {
+      e.dataTransfer.setData('text/plain', card.dataset.idea);
+      card.classList.add('dragging');
+    });
+    card.addEventListener('dragend', () => {
+      card.classList.remove('dragging');
+      el.querySelectorAll('.idea-cards.drag-over').forEach(z => z.classList.remove('drag-over'));
+    });
+  });
+
+  // Drop zones (insert before the card under the pointer)
+  el.querySelectorAll('.idea-cards').forEach(zone => {
+    zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag-over'); });
+    zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+    zone.addEventListener('drop', e => {
+      e.preventDefault();
+      zone.classList.remove('drag-over');
+      const id = e.dataTransfer.getData('text/plain');
+      const before = [...zone.querySelectorAll('.idea-card:not(.dragging)')]
+        .find(c => e.clientY < c.getBoundingClientRect().top + c.offsetHeight / 2);
+      moveIdea(id, zone.dataset.col, before ? before.dataset.idea : null);
+    });
+  });
+}
+
+function moveIdea(id, col, beforeId) {
+  const idx = ideas.findIndex(i => i.id === id);
+  if (idx === -1 || id === beforeId) return;
+  const [idea] = ideas.splice(idx, 1);
+  const wasDone = idea.col === 'hecho';
+  idea.col = col;
+  idea.updatedAt = Date.now();
+  const beforeIdx = beforeId ? ideas.findIndex(i => i.id === beforeId) : -1;
+  if (beforeIdx === -1) ideas.push(idea); else ideas.splice(beforeIdx, 0, idea);
+  renderIdeasView();
+  saveIdeas();
+  if (col === 'hecho' && !wasDone) { toast(`✅ ¡${idea.title} hecho!`, 'success'); launchConfetti(); }
+}
+
+function openIdeaModal(idea = null, col = 'idea') {
+  editingIdeaId = idea ? idea.id : null;
+  document.getElementById('idea-modal-title').textContent = idea ? 'Editar idea' : 'Nueva idea';
+  document.getElementById('i-title').value = idea ? idea.title : '';
+  document.getElementById('i-notes').value = idea ? (idea.notes || '') : '';
+  const sel = document.getElementById('i-col');
+  sel.innerHTML = IDEA_COLUMNS.map(c => `<option value="${c.key}">${c.icon} ${c.label}</option>`).join('');
+  sel.value = idea ? (idea.col || 'idea') : col;
+  document.getElementById('btn-idea-delete').style.display = idea ? 'inline-flex' : 'none';
+  openModal('modal-idea');
+}
+
+function saveIdeaFromModal() {
+  if (!ideasLoaded) { toast('Cargando ideas, inténtalo en un momento', 'error'); return; }
+  const title = document.getElementById('i-title').value.trim();
+  if (!title) { toast('Escribe la idea', 'error'); return; }
+  const notes = document.getElementById('i-notes').value.trim();
+  const col = document.getElementById('i-col').value;
+  const existing = editingIdeaId ? ideas.find(i => i.id === editingIdeaId) : null;
+  if (existing) {
+    const becameDone = col === 'hecho' && existing.col !== 'hecho';
+    Object.assign(existing, { title, notes, col, updatedAt: Date.now() });
+    var celebrate = becameDone;
+  } else {
+    ideas.push({ id: editingIdeaId || genId(), title, notes, col, createdAt: Date.now() });
+  }
+  editingIdeaId = null;
+  closeAllModals();
+  renderIdeasView();
+  saveIdeas();
+  if (celebrate) launchConfetti();
+}
+
+function deleteIdeaFromModal() {
+  if (!editingIdeaId || !confirm('¿Eliminar esta idea?')) return;
+  ideas = ideas.filter(i => i.id !== editingIdeaId);
+  editingIdeaId = null;
+  closeAllModals();
+  renderIdeasView();
+  saveIdeas();
+  toast('Idea eliminada');
+}
+
 // ---- Render All ----
 
 function renderAll() {
@@ -2469,8 +2916,10 @@ function renderAll() {
   // Hide search/filters on stats view (they don't apply)
   const searchEl = document.querySelector('.search-container');
   const filterEl = document.getElementById('filter-bar');
-  if (searchEl) searchEl.style.display = currentView === 'stats' ? 'none' : '';
-  if (filterEl) filterEl.style.display = (currentView === 'stats' || currentView === 'jobs') ? 'none' : '';
+  const statsBarEl = document.getElementById('stats-bar');
+  if (statsBarEl) statsBarEl.style.display = currentView === 'ideas' ? 'none' : '';
+  if (searchEl) searchEl.style.display = (currentView === 'stats' || currentView === 'ideas') ? 'none' : '';
+  if (filterEl) filterEl.style.display = ['stats', 'jobs', 'ideas'].includes(currentView) ? 'none' : '';
   const searchInputEl = document.getElementById('search-input');
   if (searchInputEl) searchInputEl.placeholder = currentView === 'jobs'
     ? 'Buscar trabajo: proyecto, productora, personaje...'
@@ -2482,6 +2931,8 @@ function renderAll() {
     renderStatsView();
   } else if (currentView === 'jobs') {
     renderJobsView();
+  } else if (currentView === 'ideas') {
+    renderIdeasView();
   } else {
     renderKanban();
   }
@@ -2543,11 +2994,20 @@ function setupEvents() {
   const castingForm = document.getElementById('casting-form');
   castingForm.addEventListener('input', saveUIStateSoon);
   castingForm.addEventListener('change', saveUIStateSoon);
+  ['i-title', 'i-notes', 'i-col'].forEach(id => document.getElementById(id).addEventListener('input', saveUIStateSoon));
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { saveUIState(); reloadForUpdateIfIdle(); }
   });
   window.addEventListener('pagehide', saveUIState);
   document.getElementById('btn-delete').addEventListener('click', deleteCasting);
+  document.getElementById('btn-idea-save').addEventListener('click', saveIdeaFromModal);
+  document.getElementById('btn-idea-delete').addEventListener('click', deleteIdeaFromModal);
+  document.getElementById('btn-idea-cancel').addEventListener('click', closeAllModals);
+  document.getElementById('modal-idea-close').addEventListener('click', closeAllModals);
+  document.getElementById('i-title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveIdeaFromModal(); } });
+  document.getElementById('btn-years-save').addEventListener('click', saveYears);
+  document.getElementById('btn-years-cancel').addEventListener('click', closeAllModals);
+  document.getElementById('modal-years-close').addEventListener('click', closeAllModals);
   document.getElementById('btn-cancel').addEventListener('click', closeAllModals);
 
   const searchInput = document.getElementById('search-input');
@@ -2700,6 +3160,9 @@ function onUserSignedIn(user) {
     if (!autoArchiveDone) setTimeout(autoArchiveStale, 3000);
   });
 
+  // Ideas de contenido y datos de años anteriores (sincronizados entre dispositivos)
+  listenExtras();
+
   // Gmail: reuse the saved token if still valid, sync right away
   if ((gmailToken && gmailConnected) || restoreGmailToken()) {
     startAutoSync();
@@ -2721,6 +3184,9 @@ function onUserSignedOut() {
   gmailToken = null;
   gmailConnected = false;
   store.stopListening();
+  stopExtras();
+  ideas = [];
+  yearHistory = {};
   stopAutoSync();
   showLoginScreen();
 
